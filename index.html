@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Congreso a la Vista</title>
+<meta name="description" content="Mira quién te representa en el Congreso de Chile y cómo vota. En lectura fácil.">
+<meta name="theme-color" content="#ffe14d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Schibsted+Grotesk:wght@600;800&display=swap" rel="stylesheet">
@@ -154,6 +159,7 @@ footer{border-top:3px solid var(--ink);font-size:1rem;color:var(--muted)}footer 
   <div class="band"><div class="wrap">
     <div id="res" aria-live="polite"></div>
     <div id="fav"></div>
+    <div id="instalar" class="glosa" hidden><b>Instala la app en tu teléfono.</b><span>Así la abres más rápido. También funciona sin internet.</span><button class="btn" type="button" id="btn-instalar" style="margin-top:10px">Instalar</button></div>
     <div id="hint" class="glosa"><b>Consejo.</b><span>Toca la estrella para seguir a una persona. Así la verás aquí cada vez que entres. Esto se guarda solo en tu teléfono.</span></div>
   </div></div>
 </section>
@@ -248,12 +254,17 @@ footer{border-top:3px solid var(--ink);font-size:1rem;color:var(--muted)}footer 
   <h2 style="margin-top:24px">Lectura fácil</h2>
   <p>Los textos siguen recomendaciones de lectura fácil del Centro de Desarrollo de Tecnologías de Inclusión de la Universidad Católica (CEDETi UC).</p>
   <p>Usamos frases cortas, letra grande y palabras de uso diario. Explicamos las palabras difíciles.</p>
+  <h2 style="margin-top:24px">Instalar en tu teléfono</h2>
+  <p><b>En Android.</b> Abre la app en Chrome. Toca el menú de 3 puntos. Toca "Instalar app" o "Agregar a pantalla de inicio".</p>
+  <p><b>En iPhone.</b> Abre la app en Safari. Toca el botón Compartir. Toca "Agregar a inicio".</p>
+  <p>Después de instalarla, también funciona sin internet.</p>
   <h2 style="margin-top:24px">Tu privacidad</h2>
   <p>No hay cuentas. No hay rastreo. Tu comuna y a quién sigues quedan guardados solo en tu teléfono o computador.</p>
+  <p><a href="privacidad.html">Lee la política de privacidad completa</a>.</p>
 </div></div></section>
 </main>
 
-<footer class="band"><div class="wrap">Congreso a la Vista. Proyecto ciudadano e independiente. No pertenece al Congreso ni a ningún partido. · <a href="#acerca">Sobre esta app</a> · <span data-fecha>Datos revisados el 30 de noviembre de 2026.</span></div></footer>
+<footer class="band"><div class="wrap">Congreso a la Vista. Proyecto ciudadano e independiente. No pertenece al Congreso ni a ningún partido. · <a href="#acerca">Sobre esta app</a> · <a href="privacidad.html">Privacidad</a> · <span data-fecha>Datos revisados el 30 de noviembre de 2026.</span></div></footer>
 
 <script>
 {
@@ -490,6 +501,13 @@ async function init(){
   window.addEventListener('hashchange',route);route();
 }
 init();
+
+/* Instalar en el teléfono */
+let pedido=null;const caja=document.getElementById('instalar'),bi=document.getElementById('btn-instalar');
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();pedido=e;if(caja)caja.hidden=false});
+if(bi)bi.addEventListener('click',async()=>{if(!pedido)return;try{pedido.prompt();await pedido.userChoice}catch(err){}pedido=null;caja.hidden=true});
+window.addEventListener('appinstalled',()=>{if(caja)caja.hidden=true});
+if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'||location.hostname==='127.0.0.1')){try{navigator.serviceWorker.register('sw.js').catch(()=>{})}catch(e){}}
 
 }
 </script>
