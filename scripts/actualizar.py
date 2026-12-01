@@ -386,16 +386,19 @@ def actualizar_votaciones_camara(personas):
 
 
 def boletines_para_senado(desde, previas_camara):
-    encontrados = set()
+    encontrados, error = set(), None
     try:
         d = datetime.strptime(desde, "%Y-%m-%d").strftime("%d/%m/%Y")
         crudo = descargar(f"{SENADO}/tramitacion.php?fecha={d}")
         encontrados |= {m.decode() for m in re.findall(rb"\b(\d{4,5})-\d{2}\b", crudo)}
     except Exception as e:
+        error = e
         print(f"  Aviso: no se pudo leer la lista de proyectos del Senado ({e})")
     for v in previas_camara.values():
         if v.get("boletin"):
             encontrados.add(v["boletin"].split("-")[0])
+    if error and not encontrados:
+        raise RuntimeError(f"No hay proyectos para consultar: {error}")
     return sorted(encontrados, reverse=True)[:MAX_BOLETINES]
 
 
@@ -405,11 +408,12 @@ def actualizar_votaciones_senado(personas, meta_previa):
     desde = max(INICIO_PERIODO, (datetime.strptime(ultima, "%Y-%m-%d") - timedelta(days=10)).strftime("%Y-%m-%d"))
     boletines = boletines_para_senado(desde, votos_previos("votaciones-camara.json"))
     senadores = [(i, p) for i, p in enumerate(personas) if p["cam"] == "s"]
-    leidas, revisar = 0, 0
+    leidas, revisar, fallas, ultimo_error = 0, 0, 0, None
     for b in boletines:
         try:
             raiz = leer_xml(descargar(f"{SENADO}/votaciones.php?boletin={b}"))
         except Exception as e:
+            fallas, ultimo_error = fallas + 1, e
             print(f"  Aviso: boletín {b}: {e}")
             continue
         time.sleep(PAUSA)
@@ -437,6 +441,8 @@ def actualizar_votaciones_senado(personas, meta_previa):
             }
             revisar += cuenta != tot
             leidas += 1
+    if boletines and fallas == len(boletines):
+        raise RuntimeError(f"No se pudo leer ningún boletín del Senado: {ultimo_error}")
     escribir_votaciones("votaciones-senado.json", personas, "s", previas)
     return f"{len(previas)} votaciones ({leidas} leídas hoy de {len(boletines)} boletines, {revisar} no cuadran)"
 

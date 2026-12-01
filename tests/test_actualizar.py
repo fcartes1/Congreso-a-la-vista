@@ -167,6 +167,7 @@ class Prueba(unittest.TestCase):
         self.assertEqual(actualizar.main(), 0)
         meta = self.leer("meta.json")
         self.assertFalse(meta["camara"]["ok"])
+        self.assertFalse(meta["senado"]["ok"])
         self.assertEqual(self.leer("votaciones-camara.json"), antes)
         self.assertEqual(len(self.leer("personas.json")), len(personas_semilla()) + 1)
 
