@@ -35,26 +35,26 @@ PAUSA = float(os.environ.get("PAUSA", "0.4"))
 MAX_DETALLES = int(os.environ.get("MAX_DETALLES", "4000"))
 MAX_BOLETINES = int(os.environ.get("MAX_BOLETINES", "600"))
 
-# Siglas y nombres de partidos que usa la Cámara o el Senado -> código de la app
-PARTIDOS = {
-    "prep": "REP", "rep": "REP", "partido republicano": "REP", "partido republicano de chile": "REP",
-    "pnl": "PNL", "partido nacional libertario": "PNL",
-    "psc": "PSC", "partido social cristiano": "PSC",
-    "udi": "UDI", "union democrata independiente": "UDI",
-    "rn": "RN", "renovacion nacional": "RN",
-    "evop": "EVO", "evo": "EVO", "evopoli": "EVO", "evolucion politica": "EVO",
-    "dem": "DEM", "democratas": "DEM", "partido democratas": "DEM",
-    "pdg": "PDG", "partido de la gente": "PDG",
-    "ps": "PS", "partido socialista": "PS", "partido socialista de chile": "PS",
-    "ppd": "PPD", "partido por la democracia": "PPD",
-    "pl": "PL", "partido liberal": "PL", "partido liberal de chile": "PL",
-    "pr": "PR", "prsd": "PR", "partido radical": "PR", "partido radical de chile": "PR",
-    "dc": "DC", "pdc": "DC", "democracia cristiana": "DC", "partido democrata cristiano": "DC",
-    "fa": "FA", "frente amplio": "FA",
-    "pc": "PC", "pcch": "PC", "partido comunista": "PC", "partido comunista de chile": "PC",
-    "frvs": "FRVS", "federacion regionalista verde social": "FRVS",
-    "pah": "AH", "ah": "AH", "accion humanista": "AH",
-    "ind": "IND", "independiente": "IND", "independientes": "IND",
+# Nombres oficiales de partidos -> código de la app. Se usa primero el nombre completo,
+# porque algunas siglas se repiten entre partidos distintos.
+NOMBRES = {
+    "partido republicano": "REP", "partido republicano de chile": "REP",
+    "partido nacional libertario": "PNL", "partido social cristiano": "PSC",
+    "union democrata independiente": "UDI", "renovacion nacional": "RN",
+    "evopoli": "EVO", "evolucion politica": "EVO", "democratas": "DEM", "partido democratas": "DEM",
+    "partido de la gente": "PDG", "partido socialista": "PS", "partido socialista de chile": "PS",
+    "partido por la democracia": "PPD", "partido liberal": "PL", "partido liberal de chile": "PL",
+    "partido radical": "PR", "partido radical de chile": "PR", "partido radical socialdemocrata": "PR",
+    "democracia cristiana": "DC", "partido democrata cristiano": "DC", "frente amplio": "FA",
+    "partido comunista": "PC", "partido comunista de chile": "PC",
+    "federacion regionalista verde social": "FRVS", "accion humanista": "AH",
+    "independiente": "IND", "independientes": "IND",
+}
+# Siglas: solo se usan si no viene el nombre.
+SIGLAS = {
+    "prep": "REP", "rep": "REP", "pnl": "PNL", "psc": "PSC", "udi": "UDI", "rn": "RN",
+    "evop": "EVO", "dem": "DEM", "pdg": "PDG", "ps": "PS", "ppd": "PPD", "pl": "PL", "pr": "PR",
+    "pdc": "DC", "dc": "DC", "fa": "FA", "pcch": "PC", "frvs": "FRVS", "pah": "AH", "ind": "IND",
 }
 REGIONES = {
     "arica": "arica", "tarapaca": "tarapaca", "antofagasta": "antofagasta", "atacama": "atacama",
@@ -140,11 +140,12 @@ def entero(s):
 
 
 def codigo_partido(nombre, alias=""):
-    for v in (alias, nombre):
-        k = " ".join(palabras(v))
-        if k in PARTIDOS:
-            return PARTIDOS[k]
-    return (alias or nombre or "").strip() or "IND"
+    k = " ".join(palabras(nombre))
+    if k in NOMBRES:
+        return NOMBRES[k]
+    if nombre and nombre.strip():
+        return nombre.strip()  # partido nuevo: se muestra su nombre oficial
+    return SIGLAS.get(" ".join(palabras(alias)), (alias or "").strip() or "IND")
 
 
 def opcion(txt):
@@ -223,7 +224,7 @@ def actualizar_diputados(personas):
         nombre = " ".join(x for x in (texto(d, "Nombre"), texto(d, "ApellidoPaterno"), texto(d, "ApellidoMaterno")) if x)
         distrito = entero(texto(hijo(dp, "Distrito"), "Numero"))
         desde, hasta = fecha_iso(texto(dp, "FechaInicio")), fecha_iso(texto(dp, "FechaTermino"))
-        partido = partido_actual(d)
+        partido, partido_oficial = partido_actual(d)
         i = next((i for i, p in candidatos if p.get("did") == did), None) if did else None
         if i is None:
             i = emparejar(nombre, candidatos)
@@ -238,6 +239,8 @@ def actualizar_diputados(personas):
             nuevos += 1
         p = personas[i]
         p["did"] = did
+        if partido_oficial:
+            p["partido_oficial"] = partido_oficial
         if distrito:
             p["distrito"] = distrito
         if desde and desde > p.get("desde", ""):
@@ -256,7 +259,7 @@ def actualizar_diputados(personas):
 
 
 def partido_actual(d):
-    mejor, inicio = None, ""
+    mejor, oficial, inicio = None, "", ""
     for m in todos(d, "Militancia"):
         ini, fin = fecha_iso(texto(m, "FechaInicio")), fecha_iso(texto(m, "FechaTermino"))
         if fin and fin < date.today().isoformat():
@@ -264,7 +267,8 @@ def partido_actual(d):
         if ini >= inicio:
             pt = hijo(m, "Partido")
             mejor, inicio = codigo_partido(texto(pt, "Nombre"), texto(pt, "Alias")), ini
-    return mejor
+            oficial = " ".join(x for x in (texto(pt, "Nombre"), f"({texto(pt, 'Alias')})" if texto(pt, "Alias") else "") if x)
+    return mejor, oficial
 
 
 def actualizar_senadores(personas):

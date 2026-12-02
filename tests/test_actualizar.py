@@ -20,8 +20,13 @@ NS = "http://opendata.camara.cl/camaradiputados/v1"
 
 
 def personas_semilla():
+    """Lista de personas sin los datos que agrega el actualizador (ids oficiales, etc.)."""
     with open(os.path.join(RAIZ, "data", "personas.json"), encoding="utf-8") as f:
-        return json.load(f)
+        personas = json.load(f)
+    for p in personas:
+        for k in ("did", "sid", "partido_oficial", "activo", "hasta"):
+            p.pop(k, None)
+    return personas
 
 
 def xml_diputados(personas, reemplazo=None):
@@ -79,7 +84,8 @@ def xml_votaciones_senado():
 class Prueba(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
-        shutil.copy(os.path.join(RAIZ, "data", "personas.json"), self.tmp)
+        with open(os.path.join(self.tmp, "personas.json"), "w", encoding="utf-8") as f:
+            json.dump(personas_semilla(), f, ensure_ascii=False)
         self.data_original = actualizar.DATA
         actualizar.DATA = self.tmp
         actualizar.PAUSA = 0
@@ -179,6 +185,9 @@ class Prueba(unittest.TestCase):
         self.assertEqual(actualizar.opcion("Pareo"), "P")
         self.assertEqual(actualizar.codigo_partido("Partido Republicano de Chile", "PREP"), "REP")
         self.assertEqual(actualizar.codigo_partido("Evolución Política", "EVOP"), "EVO")
+        self.assertEqual(actualizar.codigo_partido("Partido Social Cristiano", "PCCH"), "PSC")
+        self.assertEqual(actualizar.codigo_partido("Partido Nuevo de Ejemplo", "PC"), "Partido Nuevo de Ejemplo")
+        self.assertEqual(actualizar.codigo_partido("", "UDI"), "UDI")
         cand = [(i, p) for i, p in enumerate(personas_semilla()) if p["cam"] == "s"]
         i = actualizar.emparejar("Araya Guerrero, Pedro", cand)
         self.assertEqual(personas_semilla()[i]["nombre"], "Pedro Araya Guerrero")
