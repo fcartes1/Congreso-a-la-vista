@@ -274,6 +274,8 @@ class Prueba(unittest.TestCase):
         self.assertEqual(actualizar.codigo_partido("Partido Social Cristiano", "PCCH"), "PSC")
         self.assertEqual(actualizar.codigo_partido("Partido Nuevo de Ejemplo", "PC"), "Partido Nuevo de Ejemplo")
         self.assertEqual(actualizar.codigo_partido("", "UDI"), "UDI")
+        self.assertEqual(actualizar.codigo_partido("Partido Acción Humanista", "PAH"), "AH")
+        self.assertEqual(actualizar.codigo_partido("Partido Demócratas Chile", "DEM"), "DEM")
         cand = [(i, p) for i, p in enumerate(personas_semilla()) if p["cam"] == "s"]
         i = actualizar.emparejar("Araya Guerrero, Pedro", cand)
         self.assertEqual(personas_semilla()[i]["nombre"], "Pedro Araya Guerrero")

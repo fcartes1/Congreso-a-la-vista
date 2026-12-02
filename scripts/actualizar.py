@@ -44,6 +44,7 @@ NOMBRES = {
     "partido nacional libertario": "PNL", "partido social cristiano": "PSC",
     "union democrata independiente": "UDI", "renovacion nacional": "RN",
     "evopoli": "EVO", "evolucion politica": "EVO", "democratas": "DEM", "partido democratas": "DEM",
+    "partido democratas chile": "DEM", "partido accion humanista": "AH", "accion humanista": "AH",
     "partido de la gente": "PDG", "partido socialista": "PS", "partido socialista de chile": "PS",
     "partido por la democracia": "PPD", "partido liberal": "PL", "partido liberal de chile": "PL",
     "partido radical": "PR", "partido radical de chile": "PR", "partido radical socialdemocrata": "PR",

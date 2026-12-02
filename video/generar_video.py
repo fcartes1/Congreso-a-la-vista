@@ -290,7 +290,8 @@ def escenas(datos, p):
         c.marca()
         y = c.pregunta("¿Va a las sesiones?")
         y0 = y
-        c.d.text((IZQ, y + 10), f"{asis['A']} de {tot}", font=fuente("Black", 230), fill=TINTA)
+        cifra = f"{asis['A']} de {tot}"
+        c.d.text((IZQ, y + 10), cifra, font=c.ajustar(cifra, "Black", 230, 120, DER - IZQ, 1), fill=TINTA)
         y = c.texto(IZQ, y + 290, "Sesiones de la Sala a las que fue desde marzo de 2026.", fuente("Bold", 60))
         vez = lambda n: "1 vez" if n == 1 else f"{n} veces"
         y = c.texto(IZQ, y + 50, f"Faltó con justificación {vez(asis['J'])}.", fuente("Medium", 54))
