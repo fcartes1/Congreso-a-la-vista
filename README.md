@@ -20,8 +20,10 @@ Los textos están escritos en lectura fácil.
 1. Cada mañana, GitHub ejecuta el programa.
 2. El programa lee los datos abiertos de la Cámara y del Senado.
 3. Revisa que cada lista de votos sume igual que el total oficial.
-4. Guarda los datos nuevos en la carpeta data.
-5. GitHub publica la app con los datos al día.
+4. Trae los nombres de los proyectos, quién los firmó y si es moción o mensaje (data/proyectos.json).
+5. Trae la asistencia a la Sala de la Cámara (data/asistencia.json).
+6. Guarda los datos nuevos en la carpeta data.
+7. GitHub publica la app con los datos al día.
 
 Si una fuente falla, el programa no borra nada.
 Se quedan los datos del día anterior.

@@ -81,6 +81,51 @@ def xml_votaciones_senado():
 </DETALLE_VOTACION></votacion></votaciones>""".encode()
 
 
+def xml_mociones(anno):
+    if anno != "2026":
+        return f'<?xml version="1.0"?><ProyectosLeyColeccion xmlns="{NS}"/>'.encode()
+    return f"""<?xml version="1.0" encoding="utf-8"?><ProyectosLeyColeccion xmlns="{NS}">
+<ProyectoLey><Id>1</Id><NumeroBoletin>18300-07</NumeroBoletin><Nombre>Modifica el Código Civil   en materia de arriendos</Nombre>
+<FechaIngreso>2026-05-04T00:00:00</FechaIngreso><TipoIniciativa Valor="2">Moción</TipoIniciativa><CamaraOrigen Valor="1">Cámara de Diputados</CamaraOrigen>
+<Autores><ParlamentarioAutor><Orden>1</Orden><Diputado><Id>1001</Id><Nombre>x</Nombre></Diputado></ParlamentarioAutor>
+<ParlamentarioAutor><Orden>2</Orden><Diputado><Id>1002</Id><Nombre>y</Nombre></Diputado></ParlamentarioAutor>
+<ParlamentarioAutor><Orden>3</Orden><Senador><Id>77</Id><Nombre>Pedro</Nombre><ApellidoPaterno>Araya</ApellidoPaterno><ApellidoMaterno>Guerrero</ApellidoMaterno></Senador></ParlamentarioAutor></Autores></ProyectoLey>
+<ProyectoLey><Id>2</Id><NumeroBoletin>17000-07</NumeroBoletin><Nombre>Proyecto del período anterior</Nombre>
+<FechaIngreso>2025-05-04T00:00:00</FechaIngreso><TipoIniciativa>Moción</TipoIniciativa></ProyectoLey>
+</ProyectosLeyColeccion>""".encode()
+
+
+def xml_proyecto(boletin):
+    if not boletin.startswith("18702"):
+        raise RuntimeError("404")
+    return f"""<?xml version="1.0" encoding="utf-8"?><ProyectoLey xmlns="{NS}"><Id>9</Id><NumeroBoletin>18702-05</NumeroBoletin>
+<Nombre>De Presupuestos del Sector Público correspondiente al año 2027</Nombre><FechaIngreso>2026-09-30T00:00:00</FechaIngreso>
+<TipoIniciativa Valor="1">Mensaje</TipoIniciativa><CamaraOrigen>Cámara de Diputados</CamaraOrigen><Autores/></ProyectoLey>""".encode()
+
+
+def xml_sesiones_anno(anno):
+    if anno != "2026":
+        return f'<?xml version="1.0"?><SesionesSalaColeccion xmlns="{NS}"/>'.encode()
+    return f"""<?xml version="1.0" encoding="utf-8"?><SesionesSalaColeccion xmlns="{NS}">
+<Sesion><Id>4001</Id><Numero>80</Numero><FechaInicio>2026-11-09T10:00:00</FechaInicio><Tipo>Ordinaria</Tipo><Estado>Celebrada</Estado><ListadoAsistencia/></Sesion>
+<Sesion><Id>4002</Id><Numero>81</Numero><FechaInicio>2099-01-01T10:00:00</FechaInicio></Sesion>
+<Sesion><Id>3000</Id><Numero>1</Numero><FechaInicio>2026-01-05T10:00:00</FechaInicio></Sesion>
+</SesionesSalaColeccion>""".encode()
+
+
+def xml_asistencia_sesion():
+    filas = (
+        (1000, "Asiste", ""), (1001, "No Asiste", "Permiso constitucional"), (1002, "No Asiste", ""),
+    )
+    cuerpo = "".join(
+        f'<Asistencia><TipoAsistencia Valor="1">{t}</TipoAsistencia>'
+        + (f'<Justificacion Valor="3"><Nombre>{j}</Nombre><RebajaAsistencia>true</RebajaAsistencia><RebajaQuorum>true</RebajaQuorum></Justificacion>' if j else "")
+        + f'<Diputado><Id>{d}</Id><Nombre>x</Nombre></Diputado><TipoTitularAsistencia>Titular</TipoTitularAsistencia></Asistencia>'
+        for d, t, j in filas)
+    return f"""<?xml version="1.0" encoding="utf-8"?><SesionSala xmlns="{NS}"><Id>4001</Id><Numero>80</Numero>
+<FechaInicio>2026-11-09T10:00:00</FechaInicio><ListadoAsistencia>{cuerpo}</ListadoAsistencia></SesionSala>""".encode()
+
+
 class Prueba(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -100,6 +145,16 @@ class Prueba(unittest.TestCase):
                 return xml_votaciones_anno()
             if "retornarVotacionDetalle" in url:
                 return xml_detalle()
+            if "retornarMocionesXAnno" in url:
+                return xml_mociones(url.split("=")[-1])
+            if "retornarMensajesXAnno" in url:
+                return f'<?xml version="1.0"?><ProyectosLeyColeccion xmlns="{NS}"/>'.encode()
+            if "retornarProyectoLey" in url:
+                return xml_proyecto(url.split("=")[-1])
+            if "retornarSesionesXAnno" in url:
+                return xml_sesiones_anno(url.split("=")[-1])
+            if "retornarSesionAsistencia?prmSesionId=4001" in url:
+                return xml_asistencia_sesion()
             if "senadores_vigentes" in url:
                 return xml_senadores(semilla)
             if "tramitacion.php" in url:
@@ -123,7 +178,7 @@ class Prueba(unittest.TestCase):
     def test_ejecucion_completa(self):
         self.assertEqual(actualizar.main(), 0)
         meta = self.leer("meta.json")
-        for k in ("diputados", "senadores", "camara", "senado"):
+        for k in ("diputados", "senadores", "camara", "proyectos", "asistencia", "senado"):
             self.assertTrue(meta[k]["ok"], (k, meta[k]))
         personas = self.leer("personas.json")
         self.assertEqual(personas[0]["did"], "1000")
@@ -149,6 +204,20 @@ class Prueba(unittest.TestCase):
         mapa = dict(zip(vs["orden"], s["v"]))
         self.assertEqual(mapa["enrique-lee-flores"], "F")
         self.assertEqual(mapa["vlado-mirosevic-verdugo"], "C")
+        pro = self.leer("proyectos.json")["proyectos"]
+        self.assertEqual(sorted(pro), ["18300", "18702"])
+        self.assertEqual(pro["18300"]["n"], "Modifica el Código Civil en materia de arriendos")
+        self.assertEqual(pro["18300"]["t"], "Moción")
+        araya = next(p["id"] for p in personas if p["nombre"] == "Pedro Araya Guerrero")
+        self.assertEqual(pro["18300"]["a"], [vc["orden"][1], vc["orden"][2], araya])
+        self.assertEqual(pro["18300"]["id"], "1")
+        self.assertEqual(pro["18702"]["t"], "Mensaje")
+        asis = self.leer("asistencia.json")
+        self.assertEqual([x["id"] for x in asis["sesiones"]], [4001])
+        ses = asis["sesiones"][0]
+        self.assertEqual(ses["v"][:3], "AJI")
+        self.assertEqual(ses["j"], {asis["orden"][1]: "Permiso constitucional"})
+        self.assertEqual(len(ses["v"]), len(asis["orden"]))
 
     def test_segunda_ejecucion_no_repite(self):
         actualizar.main()
@@ -161,6 +230,8 @@ class Prueba(unittest.TestCase):
         actualizar.descargar = contar
         actualizar.main()
         self.assertFalse(any("retornarVotacionDetalle" in u for u in llamadas))
+        self.assertFalse(any("retornarProyectoLey" in u for u in llamadas))
+        self.assertFalse(any("retornarSesionAsistencia" in u for u in llamadas))
         self.assertEqual(len(self.leer("votaciones-camara.json")["votaciones"]), 1)
 
     def test_si_falla_la_fuente_se_conservan_los_datos(self):
@@ -174,6 +245,7 @@ class Prueba(unittest.TestCase):
         meta = self.leer("meta.json")
         self.assertFalse(meta["camara"]["ok"])
         self.assertFalse(meta["senado"]["ok"])
+        self.assertFalse(meta["asistencia"]["ok"])
         self.assertEqual(self.leer("votaciones-camara.json"), antes)
         self.assertEqual(len(self.leer("personas.json")), len(personas_semilla()) + 1)
 
@@ -192,6 +264,10 @@ class Prueba(unittest.TestCase):
         i = actualizar.emparejar("Araya Guerrero, Pedro", cand)
         self.assertEqual(personas_semilla()[i]["nombre"], "Pedro Araya Guerrero")
         self.assertEqual(actualizar.fecha_iso("24/06/2026"), "2026-06-24")
+        self.assertEqual(actualizar.codigo_asistencia("Asiste", ""), "A")
+        self.assertEqual(actualizar.codigo_asistencia("No Asiste", "Licencia médica"), "J")
+        self.assertEqual(actualizar.codigo_asistencia("Inasistente", ""), "I")
+        self.assertEqual(actualizar.clave_boletin("18189-14"), "18189")
 
 
 if __name__ == "__main__":

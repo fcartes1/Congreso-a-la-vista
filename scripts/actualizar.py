@@ -34,6 +34,8 @@ AGENTE = "CongresoALaVista/1.0 (proyecto ciudadano; datos abiertos)"
 PAUSA = float(os.environ.get("PAUSA", "0.4"))
 MAX_DETALLES = int(os.environ.get("MAX_DETALLES", "4000"))
 MAX_BOLETINES = int(os.environ.get("MAX_BOLETINES", "600"))
+MAX_PROYECTOS = int(os.environ.get("MAX_PROYECTOS", "800"))
+MAX_SESIONES = int(os.environ.get("MAX_SESIONES", "400"))
 
 # Nombres oficiales de partidos -> código de la app. Se usa primero el nombre completo,
 # porque algunas siglas se repiten entre partidos distintos.
@@ -451,6 +453,160 @@ def actualizar_votaciones_senado(personas, meta_previa):
     return f"{len(previas)} votaciones ({leidas} leídas hoy de {len(boletines)} boletines, {revisar} no cuadran)"
 
 
+# ---------- proyectos de ley (título, tipo y autores) ----------
+
+def clave_boletin(b):
+    """El número antes del guion identifica al proyecto (el sufijo es la comisión)."""
+    m = re.match(r"\s*(\d+)", b or "")
+    return m.group(1) if m else ""
+
+
+def proyecto_desde_xml(pl, por_did, senadores=None, cache=None):
+    autores = []
+    for a in todos(pl, "ParlamentarioAutor"):
+        p = por_did.get(texto(hijo(a, "Diputado"), "Id"))
+        sen = hijo(a, "Senador")
+        if p is None and senadores and sen is not None:
+            nombre = " ".join(x for x in (texto(sen, "Nombre"), texto(sen, "ApellidoPaterno"), texto(sen, "ApellidoMaterno")) if x)
+            if nombre:
+                if nombre not in cache:
+                    i = emparejar(nombre, senadores)
+                    cache[nombre] = None if i is None else dict(senadores)[i]
+                p = cache[nombre]
+        if p and p["id"] not in autores:
+            autores.append(p["id"])
+    bol = texto(pl, "NumeroBoletin")
+    return clave_boletin(bol), {
+        "id": texto(pl, "Id"), "b": bol, "n": " ".join(texto(pl, "Nombre").split())[:400],
+        "t": texto(pl, "TipoIniciativa"), "f": fecha_iso(texto(pl, "FechaIngreso")),
+        "o": texto(pl, "CamaraOrigen"), "a": autores,
+    }
+
+
+def actualizar_proyectos(personas):
+    datos = cargar("proyectos.json", {"proyectos": {}})
+    pro = datos.get("proyectos", {})
+    por_did = {p["did"]: p for p in personas if p["cam"] == "d" and p.get("did")}
+    senadores = [(i, p) for i, p in enumerate(personas) if p["cam"] == "s"]
+    cache = {}
+    del_periodo, avisos = 0, []
+    for anno in range(int(INICIO_PERIODO[:4]), date.today().year + 1):
+        for metodo in ("retornarMocionesXAnno", "retornarMensajesXAnno"):
+            try:
+                raiz = leer_xml(descargar(f"{CAMARA}/WSLegislativo.asmx/{metodo}?prmAnno={anno}"))
+            except Exception as e:
+                avisos.append(f"{metodo} {anno}: {e}")
+                continue
+            for pl in todos(raiz, "ProyectoLey"):
+                bol, info = proyecto_desde_xml(pl, por_did, senadores, cache)
+                if bol and info["f"] >= INICIO_PERIODO:
+                    pro[bol] = info
+                    del_periodo += 1
+    votados = {v["boletin"] for v in votos_previos("votaciones-camara.json").values() if v.get("boletin")}
+    faltan = sorted(b for b in votados if not (pro.get(clave_boletin(b)) or {}).get("n"))
+    leidos, fallas, error = 0, 0, None
+    for b in faltan[:MAX_PROYECTOS]:
+        pl = None
+        for valor in (b, b.split("-")[0]):
+            try:
+                raiz = leer_xml(descargar(f"{CAMARA}/WSLegislativo.asmx/retornarProyectoLey?prmNumeroBoletin={valor}", intentos=2))
+            except Exception as e:
+                error = e
+                continue
+            pl = raiz if raiz.tag.lower() == "proyectoley" else (todos(raiz, "ProyectoLey") or [None])[0]
+            if pl is not None and texto(pl, "Nombre"):
+                break
+            pl = None
+        time.sleep(PAUSA)
+        if pl is None:
+            fallas += 1
+            if fallas >= 15 and leidos == 0:
+                break  # el servicio no responde: se intenta mañana
+            continue
+        _, info = proyecto_desde_xml(pl, por_did, senadores, cache)
+        info["b"] = info["b"] or b
+        pro[clave_boletin(b)] = info
+        leidos += 1
+    if not pro and (avisos or error):
+        raise RuntimeError(f"No se pudo leer ningún proyecto: {avisos[:1] or error}")
+    guardar("proyectos.json", {"proyectos": pro})
+    extra = f"; avisos: {avisos[0][:120]}" if avisos else ""
+    return f"{len(pro)} proyectos ({del_periodo} presentados en el período, {leidos} títulos nuevos, {fallas} fallas){extra}"
+
+
+# ---------- asistencia a la Sala ----------
+
+def codigo_asistencia(tipo, justificacion):
+    t = " ".join(palabras(tipo))
+    ausente = "no asist" in t or "inasist" in t or "ausen" in t or t == "no"
+    if not ausente and ("asist" in t or "present" in t):
+        return "A"
+    return "J" if justificacion else "I"
+
+
+def lista_asistencia(contenedor, por_did, etiquetas):
+    mapa, just = {}, {}
+    for a in todos(contenedor, "Asistencia"):
+        p = por_did.get(texto(hijo(a, "Diputado"), "Id"))
+        if not p:
+            continue
+        tipo, j = texto(a, "TipoAsistencia"), hijo(a, "Justificacion")
+        nombre_j = texto(j, "Nombre") if j is not None else ""
+        c = codigo_asistencia(tipo, nombre_j)
+        clave = f"{tipo or '?'}{' + justificación' if nombre_j else ''}"
+        etiquetas[clave] = etiquetas.get(clave, 0) + 1
+        mapa[p["id"]] = c
+        if c == "J" and nombre_j:
+            just[p["id"]] = nombre_j[:80]
+    return mapa, just
+
+
+def actualizar_asistencia(personas):
+    previo = cargar("asistencia.json", {"orden": [], "sesiones": []})
+    orden_previo = previo.get("orden", [])
+    sesiones = {}
+    for s in previo.get("sesiones", []):
+        s = dict(s)
+        s["mapa"] = {pid: c for pid, c in zip(orden_previo, s.pop("v", "")) if c != "-"}
+        sesiones[str(s["id"])] = s
+    hoy = date.today().isoformat()
+    lista = []
+    for anno in range(int(INICIO_PERIODO[:4]), date.today().year + 1):
+        raiz = leer_xml(descargar(f"{CAMARA}/WSSala.asmx/retornarSesionesXAnno?prmAnno={anno}"))
+        lista += todos(raiz, "Sesion") or todos(raiz, "SesionSala")
+    por_did = {p["did"]: p for p in personas if p["cam"] == "d" and p.get("did")}
+    etiquetas, nuevas, detalles = {}, 0, 0
+    for s in lista:
+        sid, fecha = texto(s, "Id"), fecha_iso(texto(s, "FechaInicio"))
+        if not sid or fecha < INICIO_PERIODO or fecha > hoy or sid in sesiones:
+            continue
+        mapa, just = lista_asistencia(hijo(s, "ListadoAsistencia"), por_did, etiquetas) if hijo(s, "ListadoAsistencia") is not None else ({}, {})
+        if not mapa:
+            if detalles >= MAX_SESIONES:
+                continue
+            det = leer_xml(descargar(f"{CAMARA}/WSSala.asmx/retornarSesionAsistencia?prmSesionId={sid}"))
+            detalles += 1
+            time.sleep(PAUSA)
+            mapa, just = lista_asistencia(det, por_did, etiquetas)
+        if not mapa:
+            continue  # sesión sin lista de asistencia (por ejemplo, no se realizó)
+        sesiones[sid] = {"id": entero(sid) or sid, "fecha": fecha, "num": texto(s, "Numero"),
+                         "tipo": texto(s, "Tipo"), "j": just, "mapa": mapa}
+        nuevas += 1
+    if not sesiones:
+        raise RuntimeError("La Cámara no entregó listas de asistencia")
+    orden = [p["id"] for p in personas if p["cam"] == "d"]
+    salida = []
+    for s in sorted(sesiones.values(), key=lambda x: (x["fecha"], str(x["id"]))):
+        s = dict(s)
+        mapa = s.pop("mapa")
+        s["v"] = "".join(mapa.get(pid, "-") for pid in orden)
+        salida.append(s)
+    guardar("asistencia.json", {"orden": orden, "sesiones": salida})
+    tipos = ", ".join(f"{k}: {v}" for k, v in sorted(etiquetas.items(), key=lambda x: -x[1])[:5])
+    return f"{len(salida)} sesiones ({nuevas} nuevas){'; tipos leídos: ' + tipos if tipos else ''}"
+
+
 # ---------- principal ----------
 
 def main():
@@ -471,6 +627,8 @@ def main():
         ("diputados", lambda: actualizar_diputados(personas)),
         ("senadores", lambda: actualizar_senadores(personas)),
         ("camara", lambda: actualizar_votaciones_camara(personas)),
+        ("proyectos", lambda: actualizar_proyectos(personas)),
+        ("asistencia", lambda: actualizar_asistencia(personas)),
         ("senado", lambda: actualizar_votaciones_senado(personas, meta)),
     ]
     for nombre, paso in pasos:

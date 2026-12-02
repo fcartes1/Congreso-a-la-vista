@@ -1,5 +1,5 @@
 // Guarda la app en el teléfono para que funcione sin internet.
-const VERSION = "cav-v1";
+const VERSION = "cav-v2";
 const BASE = ["./", "./index.html", "./manifest.webmanifest", "./privacidad.html",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png"];
 
