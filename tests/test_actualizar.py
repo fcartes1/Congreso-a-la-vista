@@ -40,7 +40,7 @@ def xml_diputados(personas, reemplazo=None):
             did, hasta = 1000 + n, ""
         pat = ap[-2] if len(ap) >= 2 else ap[0]
         mat = ap[-1] if len(ap) >= 2 else ""
-        filas.append(f"""<DiputadoPeriodo><FechaInicio>2026-03-11T00:00:00</FechaInicio><FechaTermino>{hasta}</FechaTermino>
+        filas.append(f"""<DiputadoPeriodo><FechaInicio>2030-03-10T00:00:00</FechaInicio><FechaTermino>{hasta}</FechaTermino>
 <Diputado><Id>{did}</Id><Nombre>{nom}</Nombre><Nombre2/><ApellidoPaterno>{pat}</ApellidoPaterno><ApellidoMaterno>{mat}</ApellidoMaterno>
 <Militancias><Militancia><FechaInicio>2026-03-11T00:00:00</FechaInicio><FechaTermino/><Partido><Id>1</Id><Nombre>Independientes</Nombre><Alias>IND</Alias></Partido></Militancia></Militancias></Diputado>
 <Distrito><Numero>{p['distrito']}</Numero></Distrito></DiputadoPeriodo>""")
@@ -87,15 +87,20 @@ def xml_mociones(anno):
     return f"""<?xml version="1.0" encoding="utf-8"?><ProyectosLeyColeccion xmlns="{NS}">
 <ProyectoLey><Id>1</Id><NumeroBoletin>18300-07</NumeroBoletin><Nombre>Modifica el Código Civil   en materia de arriendos</Nombre>
 <FechaIngreso>2026-05-04T00:00:00</FechaIngreso><TipoIniciativa Valor="2">Moción</TipoIniciativa><CamaraOrigen Valor="1">Cámara de Diputados</CamaraOrigen>
-<Autores><ParlamentarioAutor><Orden>1</Orden><Diputado><Id>1001</Id><Nombre>x</Nombre></Diputado></ParlamentarioAutor>
-<ParlamentarioAutor><Orden>2</Orden><Diputado><Id>1002</Id><Nombre>y</Nombre></Diputado></ParlamentarioAutor>
-<ParlamentarioAutor><Orden>3</Orden><Senador><Id>77</Id><Nombre>Pedro</Nombre><ApellidoPaterno>Araya</ApellidoPaterno><ApellidoMaterno>Guerrero</ApellidoMaterno></Senador></ParlamentarioAutor></Autores></ProyectoLey>
+<Autores></Autores></ProyectoLey>
 <ProyectoLey><Id>2</Id><NumeroBoletin>17000-07</NumeroBoletin><Nombre>Proyecto del período anterior</Nombre>
 <FechaIngreso>2025-05-04T00:00:00</FechaIngreso><TipoIniciativa>Moción</TipoIniciativa></ProyectoLey>
 </ProyectosLeyColeccion>""".encode()
 
 
 def xml_proyecto(boletin):
+    if boletin.startswith("18300"):
+        return f"""<?xml version="1.0" encoding="utf-8"?><ProyectoLey xmlns="{NS}"><Id>1</Id><NumeroBoletin>18300-07</NumeroBoletin>
+<Nombre>Modifica el Código Civil en materia de arriendos</Nombre><FechaIngreso>2026-05-04T00:00:00</FechaIngreso>
+<TipoIniciativa Valor="2">Moción</TipoIniciativa><CamaraOrigen>Cámara de Diputados</CamaraOrigen>
+<Autores><ParlamentarioAutor><Orden>1</Orden><Diputado><Id>1001</Id><Nombre>x</Nombre></Diputado></ParlamentarioAutor>
+<ParlamentarioAutor><Orden>2</Orden><Diputado><Id>1002</Id><Nombre>y</Nombre></Diputado></ParlamentarioAutor>
+<ParlamentarioAutor><Orden>3</Orden><Senador><Id>77</Id><Nombre>Pedro</Nombre><ApellidoPaterno>Araya</ApellidoPaterno><ApellidoMaterno>Guerrero</ApellidoMaterno></Senador></ParlamentarioAutor></Autores></ProyectoLey>""".encode()
     if not boletin.startswith("18702"):
         raise RuntimeError("404")
     return f"""<?xml version="1.0" encoding="utf-8"?><ProyectoLey xmlns="{NS}"><Id>9</Id><NumeroBoletin>18702-05</NumeroBoletin>
@@ -109,6 +114,7 @@ def xml_sesiones_anno(anno):
     return f"""<?xml version="1.0" encoding="utf-8"?><SesionesSalaColeccion xmlns="{NS}">
 <Sesion><Id>4001</Id><Numero>80</Numero><FechaInicio>2026-11-09T10:00:00</FechaInicio><Tipo>Ordinaria</Tipo><Estado>Celebrada</Estado><ListadoAsistencia/></Sesion>
 <Sesion><Id>4002</Id><Numero>81</Numero><FechaInicio>2099-01-01T10:00:00</FechaInicio></Sesion>
+<Sesion><Id>4003</Id><Numero>82</Numero><FechaInicio>2026-11-10T10:00:00</FechaInicio></Sesion>
 <Sesion><Id>3000</Id><Numero>1</Numero><FechaInicio>2026-01-05T10:00:00</FechaInicio></Sesion>
 </SesionesSalaColeccion>""".encode()
 
@@ -155,6 +161,8 @@ class Prueba(unittest.TestCase):
                 return xml_sesiones_anno(url.split("=")[-1])
             if "retornarSesionAsistencia?prmSesionId=4001" in url:
                 return xml_asistencia_sesion()
+            if "retornarSesionAsistencia?prmSesionId=4003" in url:
+                raise RuntimeError("HTTP Error 500")
             if "senadores_vigentes" in url:
                 return xml_senadores(semilla)
             if "tramitacion.php" in url:
@@ -196,6 +204,8 @@ class Prueba(unittest.TestCase):
         self.assertEqual(v["boletin"], "18702-05")
         self.assertEqual(len(v["v"]), len(vc["orden"]))
         self.assertEqual(v["v"][:3], "FFC")
+        self.assertEqual(personas[0]["desde"], "2026-03-11")
+        self.assertEqual(v["v"][3], "N")
         vs = self.leer("votaciones-senado.json")
         self.assertEqual(len(vs["votaciones"]), 1)
         s = vs["votaciones"][0]
@@ -212,6 +222,8 @@ class Prueba(unittest.TestCase):
         self.assertEqual(pro["18300"]["a"], [vc["orden"][1], vc["orden"][2], araya])
         self.assertEqual(pro["18300"]["id"], "1")
         self.assertEqual(pro["18702"]["t"], "Mensaje")
+        self.assertTrue(pro["18300"]["ac"])
+        self.assertTrue(self.leer("proyectos.json")["autores_completos"])
         asis = self.leer("asistencia.json")
         self.assertEqual([x["id"] for x in asis["sesiones"]], [4001])
         ses = asis["sesiones"][0]
@@ -231,7 +243,9 @@ class Prueba(unittest.TestCase):
         actualizar.main()
         self.assertFalse(any("retornarVotacionDetalle" in u for u in llamadas))
         self.assertFalse(any("retornarProyectoLey" in u for u in llamadas))
-        self.assertFalse(any("retornarSesionAsistencia" in u for u in llamadas))
+        # la sesión que ya se leyó no se pide de nuevo; la que falló se intenta otra vez
+        self.assertFalse(any("prmSesionId=4001" in u for u in llamadas))
+        self.assertTrue(any("prmSesionId=4003" in u for u in llamadas))
         self.assertEqual(len(self.leer("votaciones-camara.json")["votaciones"]), 1)
 
     def test_si_falla_la_fuente_se_conservan_los_datos(self):

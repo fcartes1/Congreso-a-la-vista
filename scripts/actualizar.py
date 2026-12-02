@@ -34,7 +34,7 @@ AGENTE = "CongresoALaVista/1.0 (proyecto ciudadano; datos abiertos)"
 PAUSA = float(os.environ.get("PAUSA", "0.4"))
 MAX_DETALLES = int(os.environ.get("MAX_DETALLES", "4000"))
 MAX_BOLETINES = int(os.environ.get("MAX_BOLETINES", "600"))
-MAX_PROYECTOS = int(os.environ.get("MAX_PROYECTOS", "800"))
+MAX_PROYECTOS = int(os.environ.get("MAX_PROYECTOS", "1500"))
 MAX_SESIONES = int(os.environ.get("MAX_SESIONES", "400"))
 
 # Nombres oficiales de partidos -> código de la app. Se usa primero el nombre completo,
@@ -119,6 +119,8 @@ def texto(el, *nombres):
 
 
 def todos(raiz, nombre):
+    if raiz is None:
+        return []
     n = nombre.lower()
     return [e for e in raiz.iter() if isinstance(e.tag, str) and e.tag.lower() == n]
 
@@ -219,13 +221,20 @@ def actualizar_diputados(personas):
         raise RuntimeError(f"La Cámara devolvió solo {len(lista)} diputados; no se actualiza la lista")
     hoy = date.today().isoformat()
     candidatos = [(i, p) for i, p in enumerate(personas) if p["cam"] == "d"]
-    vistos, nuevos, cambios = set(), 0, 0
+    vistos, nuevos, cambios, saltados = set(), 0, 0, 0
     for dp in lista:
         d = hijo(dp, "Diputado")
         did = texto(d, "Id")
         nombre = " ".join(x for x in (texto(d, "Nombre"), texto(d, "ApellidoPaterno"), texto(d, "ApellidoMaterno")) if x)
+        if d is None or not (did and nombre):
+            saltados += 1  # fila incompleta: no se toca a nadie por ella
+            if saltados > 20:
+                raise RuntimeError("La lista de la Cámara llegó incompleta; no se actualiza")
+            continue
         distrito = entero(texto(hijo(dp, "Distrito"), "Numero"))
         desde, hasta = fecha_iso(texto(dp, "FechaInicio")), fecha_iso(texto(dp, "FechaTermino"))
+        if desde > hoy:
+            desde = ""  # a veces llega una fecha futura (fin del período); no sirve como inicio
         partido, partido_oficial = partido_actual(d)
         i = next((i for i, p in candidatos if p.get("did") == did), None) if did else None
         if i is None:
@@ -245,6 +254,8 @@ def actualizar_diputados(personas):
             p["partido_oficial"] = partido_oficial
         if distrito:
             p["distrito"] = distrito
+        if p.get("desde", "") > hoy:
+            p["desde"] = INICIO_PERIODO
         if desde and desde > p.get("desde", ""):
             p["desde"] = desde
         if hasta and hasta < hoy:
@@ -257,7 +268,8 @@ def actualizar_diputados(personas):
     for i, p in candidatos:
         if i not in vistos and p.get("activo", True):
             p["activo"] = False
-    return f"{len(lista)} diputados, {nuevos} nuevos, {cambios} cambios de partido"
+    aviso = f", {saltados} filas incompletas" if saltados else ""
+    return f"{len(lista)} diputados, {nuevos} nuevos, {cambios} cambios de partido{aviso}"
 
 
 def partido_actual(d):
@@ -336,7 +348,7 @@ def actualizar_votaciones_camara(personas):
         raiz = leer_xml(descargar(f"{CAMARA}/WSLegislativo.asmx/retornarVotacionesXAnno?prmAnno={anno}"))
         lista += todos(raiz, "Votacion")
     por_did = {p["did"]: p for p in personas if p["cam"] == "d" and p.get("did")}
-    nuevas, sin_calce, revisar = 0, set(), 0
+    nuevas, sin_calce, revisar, fallas = 0, set(), 0, 0
     for v in lista:
         vid = texto(v, "Id")
         fecha = fecha_iso(texto(v, "Fecha"))
@@ -347,8 +359,15 @@ def actualizar_votaciones_camara(personas):
         if nuevas >= MAX_DETALLES:
             print(f"  Se alcanzó el tope de {MAX_DETALLES} detalles por ejecución. El resto queda para mañana.")
             break
-        det = leer_xml(descargar(f"{CAMARA}/WSLegislativo.asmx/retornarVotacionDetalle?prmVotacionID={vid}"))
-        time.sleep(PAUSA)
+        try:
+            det = leer_xml(descargar(f"{CAMARA}/WSLegislativo.asmx/retornarVotacionDetalle?prmVotacionID={vid}", intentos=2))
+        except Exception as e:
+            fallas += 1
+            if fallas >= 25 and nuevas == 0:
+                raise RuntimeError(f"La Cámara no entregó el detalle de ninguna votación: {e}")
+            continue  # se intenta de nuevo mañana
+        finally:
+            time.sleep(PAUSA)
         raiz_v = det if det.tag.lower() == "votacion" else (todos(det, "Votacion") or [det])[0]
         mapa = {}
         for voto in todos(raiz_v, "Voto"):
@@ -386,8 +405,13 @@ def actualizar_votaciones_camara(personas):
         }
         revisar += cuenta != tot
         nuevas += 1
+    for v in previas.values():  # quien estaba en el cargo y no aparece en la lista, no votó
+        for p in personas:
+            if p["cam"] == "d" and p["id"] not in v["mapa"] and en_cargo(p, v.get("fecha", "")):
+                v["mapa"][p["id"]] = "N"
     escribir_votaciones("votaciones-camara.json", personas, "d", previas)
     aviso = f"; {len(sin_calce)} diputados de las votaciones no están en la lista" if sin_calce else ""
+    aviso += f"; {fallas} detalles no disponibles hoy" if fallas else ""
     return f"{len(previas)} votaciones ({nuevas} nuevas, {revisar} no cuadran con el total){aviso}"
 
 
@@ -483,7 +507,16 @@ def proyecto_desde_xml(pl, por_did, senadores=None, cache=None):
     }
 
 
+def es_mocion(pr):
+    return "mocion" in sin_tildes(pr.get("t", "")).lower()
+
+
 def actualizar_proyectos(personas):
+    """Nombres, tipo y autores de los proyectos.
+
+    Las listas por año no traen a los autores. Por eso cada moción del período se lee
+    una vez con retornarProyectoLey, y queda marcada con "ac" (autores completos).
+    """
     datos = cargar("proyectos.json", {"proyectos": {}})
     pro = datos.get("proyectos", {})
     por_did = {p["did"]: p for p in personas if p["cam"] == "d" and p.get("did")}
@@ -499,15 +532,26 @@ def actualizar_proyectos(personas):
                 continue
             for pl in todos(raiz, "ProyectoLey"):
                 bol, info = proyecto_desde_xml(pl, por_did, senadores, cache)
-                if bol and info["f"] >= INICIO_PERIODO:
-                    pro[bol] = info
-                    del_periodo += 1
+                if not bol or info["f"] < INICIO_PERIODO:
+                    continue
+                previo = pro.get(bol) or {}
+                if previo.get("ac"):  # ya se leyeron sus autores: se conservan
+                    info["a"], info["ac"] = previo.get("a", []), True
+                    info["id"] = info["id"] or previo.get("id", "")
+                pro[bol] = info
+                del_periodo += 1
     votados = {v["boletin"] for v in votos_previos("votaciones-camara.json").values() if v.get("boletin")}
-    faltan = sorted(b for b in votados if not (pro.get(clave_boletin(b)) or {}).get("n"))
+    pedir = {}
+    for b in sorted(votados):
+        if not (pro.get(clave_boletin(b)) or {}).get("n"):
+            pedir.setdefault(clave_boletin(b), b)
+    for k, pr in sorted(pro.items(), key=lambda x: x[1].get("f", ""), reverse=True):
+        if pr.get("f", "") >= INICIO_PERIODO and es_mocion(pr) and not pr.get("ac"):
+            pedir.setdefault(k, pr.get("b") or k)
     leidos, fallas, error = 0, 0, None
-    for b in faltan[:MAX_PROYECTOS]:
+    for k, b in list(pedir.items())[:MAX_PROYECTOS]:
         pl = None
-        for valor in (b, b.split("-")[0]):
+        for valor in dict.fromkeys((b, b.split("-")[0])):
             try:
                 raiz = leer_xml(descargar(f"{CAMARA}/WSLegislativo.asmx/retornarProyectoLey?prmNumeroBoletin={valor}", intentos=2))
             except Exception as e:
@@ -520,18 +564,23 @@ def actualizar_proyectos(personas):
         time.sleep(PAUSA)
         if pl is None:
             fallas += 1
-            if fallas >= 15 and leidos == 0:
+            if fallas >= 25 and leidos == 0:
                 break  # el servicio no responde: se intenta mañana
             continue
         _, info = proyecto_desde_xml(pl, por_did, senadores, cache)
         info["b"] = info["b"] or b
-        pro[clave_boletin(b)] = info
+        info["ac"] = True
+        pro[k] = info
         leidos += 1
     if not pro and (avisos or error):
         raise RuntimeError(f"No se pudo leer ningún proyecto: {avisos[:1] or error}")
-    guardar("proyectos.json", {"proyectos": pro})
+    mociones = [pr for pr in pro.values() if pr.get("f", "") >= INICIO_PERIODO and es_mocion(pr)]
+    completos = bool(mociones) and not avisos and all(pr.get("ac") for pr in mociones)
+    guardar("proyectos.json", {"desde": INICIO_PERIODO, "autores_completos": completos, "proyectos": pro})
+    faltan = sum(1 for pr in mociones if not pr.get("ac"))
     extra = f"; avisos: {avisos[0][:120]}" if avisos else ""
-    return f"{len(pro)} proyectos ({del_periodo} presentados en el período, {leidos} títulos nuevos, {fallas} fallas){extra}"
+    return (f"{len(pro)} proyectos ({del_periodo} presentados en el período, {leidos} leídos uno a uno, "
+            f"{fallas} fallas, {faltan} mociones sin autores todavía){extra}")
 
 
 # ---------- asistencia a la Sala ----------
@@ -575,7 +624,7 @@ def actualizar_asistencia(personas):
         raiz = leer_xml(descargar(f"{CAMARA}/WSSala.asmx/retornarSesionesXAnno?prmAnno={anno}"))
         lista += todos(raiz, "Sesion") or todos(raiz, "SesionSala")
     por_did = {p["did"]: p for p in personas if p["cam"] == "d" and p.get("did")}
-    etiquetas, nuevas, detalles = {}, 0, 0
+    etiquetas, nuevas, detalles, fallas = {}, 0, 0, 0
     for s in lista:
         sid, fecha = texto(s, "Id"), fecha_iso(texto(s, "FechaInicio"))
         if not sid or fecha < INICIO_PERIODO or fecha > hoy or sid in sesiones:
@@ -584,9 +633,16 @@ def actualizar_asistencia(personas):
         if not mapa:
             if detalles >= MAX_SESIONES:
                 continue
-            det = leer_xml(descargar(f"{CAMARA}/WSSala.asmx/retornarSesionAsistencia?prmSesionId={sid}"))
             detalles += 1
-            time.sleep(PAUSA)
+            try:
+                det = leer_xml(descargar(f"{CAMARA}/WSSala.asmx/retornarSesionAsistencia?prmSesionId={sid}", intentos=2))
+            except Exception as e:
+                fallas += 1
+                if fallas >= 25 and nuevas == 0:
+                    raise RuntimeError(f"La Cámara no entregó la asistencia de ninguna sesión: {e}")
+                continue  # por ejemplo, una sesión que no se hizo; se intenta de nuevo mañana
+            finally:
+                time.sleep(PAUSA)
             mapa, just = lista_asistencia(det, por_did, etiquetas)
         if not mapa:
             continue  # sesión sin lista de asistencia (por ejemplo, no se realizó)
@@ -604,7 +660,8 @@ def actualizar_asistencia(personas):
         salida.append(s)
     guardar("asistencia.json", {"orden": orden, "sesiones": salida})
     tipos = ", ".join(f"{k}: {v}" for k, v in sorted(etiquetas.items(), key=lambda x: -x[1])[:5])
-    return f"{len(salida)} sesiones ({nuevas} nuevas){'; tipos leídos: ' + tipos if tipos else ''}"
+    extra = f"; {fallas} sesiones sin lista hoy" if fallas else ""
+    return f"{len(salida)} sesiones ({nuevas} nuevas){extra}{'; tipos leídos: ' + tipos if tipos else ''}"
 
 
 # ---------- principal ----------

@@ -1,0 +1,44 @@
+name: Crear videos de 1 minuto
+
+# Se ejecuta a mano desde la pestaña Actions.
+# Crea un video vertical por persona y los deja para descargar como un archivo zip.
+on:
+  workflow_dispatch:
+    inputs:
+      personas:
+        description: "Escribe 'todas' o los códigos separados por espacios (por ejemplo: luis-malla-valenzuela enrique-lee-flores)"
+        default: "todas"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  videos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar herramientas
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ffmpeg
+          pip install -q pillow
+      - name: Crear los videos
+        env:
+          PERSONAS: ${{ inputs.personas }}
+        run: |
+          if [ "$PERSONAS" = "todas" ]; then
+            python3 video/generar_video.py --todas
+          else
+            python3 video/generar_video.py $PERSONAS
+          fi
+      - name: Guardar los videos para descargar
+        uses: actions/upload-artifact@v4
+        with:
+          name: videos
+          path: videos/*.mp4
+          retention-days: 30

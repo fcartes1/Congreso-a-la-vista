@@ -80,3 +80,17 @@ Después abre `http://localhost:8000` en el navegador.
 - Datos abiertos del Senado: tramitacion.senado.cl/wspublico
 - Votaciones importantes: VotoVisible, CNN Chile y BioBioChile, revisadas con los totales oficiales.
 - Recomendaciones de lectura fácil: CEDETi UC.
+
+## Videos de 1 minuto
+
+Hay un video vertical por cada parlamentario. Todos usan la misma plantilla y solo datos de la carpeta data.
+
+Para crearlos:
+
+1. Entra a la pestaña **Actions**.
+2. Elige **Crear videos de 1 minuto** y toca **Run workflow**.
+3. Escribe `todas`, o los códigos de las personas separados por espacios.
+4. Al terminar, baja el archivo **videos** que aparece al final de esa ejecución.
+
+También se pueden crear en un computador con `python3 video/generar_video.py luis-malla-valenzuela`.
+Necesita Python, Pillow y ffmpeg. La letra es Fira Sans (licencia libre OFL, incluida en video/fuentes).
